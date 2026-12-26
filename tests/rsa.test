@@ -1,9 +1,16 @@
 package require tcltest
 namespace import ::tcltest::*
 
+# Record cwd before sourcing, to verify no side effect.
+set _pre_source_dir [pwd]
+
 # Source swish.tcl — this runs the demo at the end (prints output, uses
 # randomness).  All procs are defined before the demo runs, so catch is safe.
 catch {source [file join [file dirname [file normalize [info script]]] .. swish.tcl]}
+
+test source-no-cd-side-effect {sourcing swish.tcl does not change cwd} -body {
+    expr {[pwd] eq $_pre_source_dir}
+} -result 1
 
 # Helper: modular exponentiation for efficient RSA round-trip verification
 # The original code uses expr {m ** e % n} which is correct but slow for large
@@ -212,6 +219,27 @@ test isprime-keygen-range {primes in key generation range 100-300} -body {
     }
     set all_prime
 } -result 1
+
+test isprime-r3-primes {primes with r>=3 that require multiple inner-loop squarings} -body {
+    # These primes have (p-1) divisible by 8+ powers of 2 (r >= 3).
+    # With srand(42), witness a=59 for p=113 gives x = 59^7 mod 113 = 48,
+    # which is not 1 or 112, so the inner loop runs:
+    #   squaring 1: 48^2 mod 113 = 44  (not 112 — old bug returned here)
+    #   squaring 2: 44^2 mod 113 = 15  (not 112)
+    #   squaring 3: 15^2 mod 113 = 112 (found n-1 — correct code continues)
+    # This test fails with the pre-fix code that returned "composite"
+    # after a single failed squaring.
+    set r3_primes {113 137 193 233 241 257 281}
+    set failures {}
+    foreach p $r3_primes {
+        expr {srand(42)}
+        set result [Crypto::RSA::isprime $p]
+        if {$result ne "num is probably prime"} {
+            lappend failures $p
+        }
+    }
+    set failures
+} -result {}
 
 # ============================================================
 # RSA round-trip tests
