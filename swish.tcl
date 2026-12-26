@@ -219,6 +219,137 @@ namespace eval Crypto {
             set prvkey "$d $n"
 
         }
+        proc byte-length {n} {
+            # Return the number of bytes needed to represent integer n
+            if {$n <= 0} {return 1}
+            set k 0
+            while {$n > 0} {
+                set n [expr {$n / 256}]
+                incr k
+            }
+            return $k
+        }
+        proc bytes-to-int {bytes} {
+            # Convert a list of byte values (0-255) to a big integer (big-endian)
+            set result 0
+            foreach b $bytes {
+                set result [expr {$result * 256 + $b}]
+            }
+            return $result
+        }
+        proc int-to-bytes {num k} {
+            # Convert a non-negative integer to a list of exactly k bytes (big-endian)
+            set bytes {}
+            for {set i 0} {$i < $k} {incr i} {
+                set bytes [linsert $bytes 0 [expr {$num % 256}]]
+                set num [expr {$num / 256}]
+            }
+            return $bytes
+        }
+        proc pkcs1v15-pad {messageBytes k} {
+            # PKCS#1 v1.5 encryption padding (RFC 8017, Section 7.2.1)
+            # Format: 0x00 || 0x02 || PS || 0x00 || M
+            # PS: at least 8 random non-zero bytes
+            # k: byte length of modulus n
+            set mLen [llength $messageBytes]
+            if {$mLen > $k - 11} {
+                return -code error "message too long for PKCS#1 v1.5 padding (mLen=$mLen, k=$k, max=[expr {$k - 11}])"
+            }
+            set psLen [expr {$k - $mLen - 3}]
+            set padded [list 0 2]
+            for {set i 0} {$i < $psLen} {incr i} {
+                lappend padded [Crypto::randrange 1 255]
+            }
+            lappend padded 0
+            foreach b $messageBytes {
+                lappend padded $b
+            }
+            return $padded
+        }
+        proc pkcs1v15-unpad {paddedBytes} {
+            # PKCS#1 v1.5 decryption unpadding (RFC 8017, Section 7.2.2)
+            # Expects: 0x00 || 0x02 || PS || 0x00 || M
+            # PS must be at least 8 non-zero bytes
+            set k [llength $paddedBytes]
+            if {$k < 11} {
+                return -code error "PKCS#1 v1.5: padded block too short"
+            }
+            if {[lindex $paddedBytes 0] != 0} {
+                return -code error "PKCS#1 v1.5: first byte is not 0x00"
+            }
+            if {[lindex $paddedBytes 1] != 2} {
+                return -code error "PKCS#1 v1.5: second byte is not 0x02"
+            }
+            # Find the 0x00 separator after PS
+            set sepIdx -1
+            for {set i 2} {$i < $k} {incr i} {
+                if {[lindex $paddedBytes $i] == 0} {
+                    set sepIdx $i
+                    break
+                }
+            }
+            if {$sepIdx == -1} {
+                return -code error "PKCS#1 v1.5: no 0x00 separator found"
+            }
+            # PS must be at least 8 bytes (indices 2 through sepIdx-1)
+            set psLen [expr {$sepIdx - 2}]
+            if {$psLen < 8} {
+                return -code error "PKCS#1 v1.5: padding string too short ($psLen bytes, minimum 8)"
+            }
+            # Extract message bytes after the separator
+            set messageBytes {}
+            for {set i [expr {$sepIdx + 1}]} {$i < $k} {incr i} {
+                lappend messageBytes [lindex $paddedBytes $i]
+            }
+            return $messageBytes
+        }
+        proc rsa-encrypt-pkcs1 {message pubkey} {
+            # RSA encryption with PKCS#1 v1.5 padding
+            # message: plaintext string to encrypt
+            # pubkey: list of {e n}
+            # Returns: ciphertext as a big integer
+            # NOTE: Requires byte-length(n) >= 11 + message length.
+            #       Current keygen (primes 100-300) produces keys too small.
+            set e [lindex $pubkey 0]
+            set n [lindex $pubkey 1]
+            set k [byte-length $n]
+            # Convert message string to byte values
+            set messageBytes {}
+            set len [string length $message]
+            for {set i 0} {$i < $len} {incr i} {
+                lappend messageBytes [scan [string index $message $i] %c]
+            }
+            # Apply PKCS#1 v1.5 padding
+            set padded [pkcs1v15-pad $messageBytes $k]
+            # Convert padded block to integer
+            set m [bytes-to-int $padded]
+            if {$m >= $n} {
+                return -code error "padded message integer >= modulus n"
+            }
+            # Encrypt: c = m^e mod n
+            return [Crypto::modpow $m $e $n]
+        }
+        proc rsa-decrypt-pkcs1 {ciphertext prvkey} {
+            # RSA decryption with PKCS#1 v1.5 unpadding
+            # ciphertext: big integer (encrypted message)
+            # prvkey: list of {d n}
+            # Returns: plaintext string
+            set d [lindex $prvkey 0]
+            set n [lindex $prvkey 1]
+            set k [byte-length $n]
+            # Decrypt: m = c^d mod n
+            set m [Crypto::modpow $ciphertext $d $n]
+            # Convert to k-byte block
+            set paddedBytes [int-to-bytes $m $k]
+            # Validate and strip PKCS#1 v1.5 padding
+            set messageBytes [pkcs1v15-unpad $paddedBytes]
+            # Convert byte values to string
+            set message ""
+            foreach b $messageBytes {
+                append message [format %c $b]
+            }
+            return $message
+        }
     }
 
     proc isperfectsquare {testnumber} {
@@ -264,6 +395,19 @@ namespace eval Crypto {
     proc randrange {min max} {
         # get a random number within a range
         return [expr {int(rand()*($max - $min + 1)) + $min}]
+    }
+    proc modpow {base exp mod} {
+        # Modular exponentiation via repeated squaring: base^exp mod mod
+        set result 1
+        set base [expr {$base % $mod}]
+        while {$exp > 0} {
+            if {$exp % 2 == 1} {
+                set result [expr {($result * $base) % $mod}]
+            }
+            set exp [expr {$exp / 2}]
+            set base [expr {($base * $base) % $mod}]
+        }
+        return $result
     }
 }
 

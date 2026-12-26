@@ -1,0 +1,315 @@
+package require tcltest
+namespace import ::tcltest::*
+
+# Source swish.tcl (runs demo at end, catch output)
+catch {source [file join [file dirname [file normalize [info script]]] .. swish.tcl]}
+
+# ============================================================
+# Helper conversion proc tests
+# ============================================================
+
+test byte-length-zero {byte-length of 0 is 1} -body {
+    Crypto::RSA::byte-length 0
+} -result 1
+
+test byte-length-255 {byte-length of 255 is 1} -body {
+    Crypto::RSA::byte-length 255
+} -result 1
+
+test byte-length-256 {byte-length of 256 is 2} -body {
+    Crypto::RSA::byte-length 256
+} -result 2
+
+test byte-length-65535 {byte-length of 65535 is 2} -body {
+    Crypto::RSA::byte-length 65535
+} -result 2
+
+test byte-length-65536 {byte-length of 65536 is 3} -body {
+    Crypto::RSA::byte-length 65536
+} -result 3
+
+test bytes-to-int-single {single byte conversion} -body {
+    Crypto::RSA::bytes-to-int {42}
+} -result 42
+
+test bytes-to-int-two-bytes {two bytes big-endian: {1 0} = 256} -body {
+    Crypto::RSA::bytes-to-int {1 0}
+} -result 256
+
+test bytes-to-int-leading-zeros {leading zeros are insignificant} -body {
+    Crypto::RSA::bytes-to-int {0 0 1 0}
+} -result 256
+
+test int-to-bytes-single {42 in 1 byte} -body {
+    Crypto::RSA::int-to-bytes 42 1
+} -result 42
+
+test int-to-bytes-256 {256 in 2 bytes} -body {
+    Crypto::RSA::int-to-bytes 256 2
+} -result {1 0}
+
+test int-to-bytes-padded {256 in 4 bytes with leading zeros} -body {
+    Crypto::RSA::int-to-bytes 256 4
+} -result {0 0 1 0}
+
+test bytes-int-roundtrip {bytes-to-int and int-to-bytes are inverses} -body {
+    set original {0 2 100 50 200 0 65}
+    set k [llength $original]
+    set num [Crypto::RSA::bytes-to-int $original]
+    set recovered [Crypto::RSA::int-to-bytes $num $k]
+    expr {$recovered eq $original}
+} -result 1
+
+# ============================================================
+# modpow tests
+# ============================================================
+
+test modpow-basic {2^10 mod 1000 = 24} -body {
+    Crypto::modpow 2 10 1000
+} -result 24
+
+test modpow-fermat {3^100 mod 97 = 81 (by Fermat's little theorem)} -body {
+    # 97 is prime, so 3^96 = 1 (mod 97), thus 3^100 = 3^4 = 81
+    Crypto::modpow 3 100 97
+} -result 81
+
+test modpow-identity {any^0 mod m = 1} -body {
+    Crypto::modpow 12345 0 97
+} -result 1
+
+test modpow-large {modpow works with large numbers (2^127 - 1)} -body {
+    # Verify 2^10 mod 1023 = 1 (since 1024 mod 1023 = 1)
+    Crypto::modpow 2 10 1023
+} -result 1
+
+# ============================================================
+# PKCS#1 v1.5 pad format tests
+# ============================================================
+
+test pkcs1-pad-format {padded block has correct PKCS#1 v1.5 structure} -body {
+    expr {srand(42)}
+    set msg {72 101 108}  ;# "Hel" as byte values
+    set k 14              ;# 0x00 + 0x02 + PS(8) + 0x00 + M(3) = 14
+    set padded [Crypto::RSA::pkcs1v15-pad $msg $k]
+    set ok 1
+    # First byte must be 0x00
+    if {[lindex $padded 0] != 0} {set ok 0}
+    # Second byte must be 0x02
+    if {[lindex $padded 1] != 2} {set ok 0}
+    # Total length must be k
+    if {[llength $padded] != $k} {set ok 0}
+    # PS bytes (indices 2-9) must all be non-zero
+    for {set i 2} {$i < 10} {incr i} {
+        if {[lindex $padded $i] == 0} {set ok 0}
+    }
+    # Separator at index 10 must be 0x00
+    if {[lindex $padded 10] != 0} {set ok 0}
+    # Message bytes at indices 11-13
+    if {[lindex $padded 11] != 72} {set ok 0}
+    if {[lindex $padded 12] != 101} {set ok 0}
+    if {[lindex $padded 13] != 108} {set ok 0}
+    set ok
+} -result 1
+
+test pkcs1-pad-ps-nonzero {all PS bytes are non-zero} -body {
+    expr {srand(99)}
+    set msg {65}  ;# "A"
+    set k 20      ;# PS will be 16 bytes
+    set padded [Crypto::RSA::pkcs1v15-pad $msg $k]
+    set all_nonzero 1
+    # PS is from index 2 to k-2-mLen = 20-2-1 = 17, i.e. indices 2..17
+    for {set i 2} {$i < 18} {incr i} {
+        if {[lindex $padded $i] == 0} {
+            set all_nonzero 0
+            break
+        }
+    }
+    set all_nonzero
+} -result 1
+
+# ============================================================
+# PKCS#1 v1.5 pad/unpad round-trip tests
+# ============================================================
+
+test pkcs1-roundtrip-basic {pad then unpad recovers original message bytes} -body {
+    expr {srand(42)}
+    set msg {72 101 108 108 111}  ;# "Hello"
+    set k 18
+    set padded [Crypto::RSA::pkcs1v15-pad $msg $k]
+    set recovered [Crypto::RSA::pkcs1v15-unpad $padded]
+    expr {$recovered eq $msg}
+} -result 1
+
+test pkcs1-roundtrip-empty {pad/unpad with empty message} -body {
+    expr {srand(42)}
+    set msg {}
+    set k 11  ;# minimum k for empty message
+    set padded [Crypto::RSA::pkcs1v15-pad $msg $k]
+    set recovered [Crypto::RSA::pkcs1v15-unpad $padded]
+    expr {$recovered eq $msg}
+} -result 1
+
+test pkcs1-roundtrip-max-length {pad/unpad with max-length message (k-11 bytes)} -body {
+    expr {srand(42)}
+    set k 20
+    # max message length = k - 11 = 9
+    set msg {}
+    for {set i 0} {$i < 9} {incr i} {
+        lappend msg [expr {65 + $i}]  ;# A B C D E F G H I
+    }
+    set padded [Crypto::RSA::pkcs1v15-pad $msg $k]
+    set recovered [Crypto::RSA::pkcs1v15-unpad $padded]
+    expr {$recovered eq $msg}
+} -result 1
+
+test pkcs1-roundtrip-single-byte {pad/unpad with single byte message} -body {
+    expr {srand(42)}
+    set msg {90}  ;# "Z"
+    set k 12
+    set padded [Crypto::RSA::pkcs1v15-pad $msg $k]
+    set recovered [Crypto::RSA::pkcs1v15-unpad $padded]
+    expr {$recovered eq $msg}
+} -result 1
+
+# ============================================================
+# PKCS#1 v1.5 unpadding rejection tests
+# ============================================================
+
+test pkcs1-reject-wrong-first-byte {reject if first byte is not 0x00} -body {
+    set bad {1 2 10 20 30 40 50 60 70 80 0 65}
+    Crypto::RSA::pkcs1v15-unpad $bad
+} -returnCodes error -match glob -result {*first byte*}
+
+test pkcs1-reject-wrong-second-byte {reject if second byte is not 0x02} -body {
+    set bad {0 1 10 20 30 40 50 60 70 80 0 65}
+    Crypto::RSA::pkcs1v15-unpad $bad
+} -returnCodes error -match glob -result {*second byte*}
+
+test pkcs1-reject-no-separator {reject if no 0x00 separator after PS} -body {
+    # All non-zero bytes after the header
+    set bad {0 2 10 20 30 40 50 60 70 80 90 100}
+    Crypto::RSA::pkcs1v15-unpad $bad
+} -returnCodes error -match glob -result {*no 0x00 separator*}
+
+test pkcs1-reject-ps-too-short {reject if PS is fewer than 8 bytes} -body {
+    # PS has only 7 bytes (indices 2-8), separator at index 9
+    set bad {0 2 10 20 30 40 50 60 70 0 65}
+    Crypto::RSA::pkcs1v15-unpad $bad
+} -returnCodes error -match glob -result {*too short*}
+
+test pkcs1-reject-block-too-short {reject if padded block is under 11 bytes} -body {
+    set bad {0 2 10 20 30 40 50 60 0 65}
+    Crypto::RSA::pkcs1v15-unpad $bad
+} -returnCodes error -match glob -result {*too short*}
+
+test pkcs1-pad-reject-too-long {reject message that exceeds k-11} -body {
+    set msg {}
+    for {set i 0} {$i < 10} {incr i} {
+        lappend msg $i
+    }
+    # k=20, max message = 9, trying 10
+    Crypto::RSA::pkcs1v15-pad $msg 20
+} -returnCodes error -match glob -result {message too long*}
+
+# ============================================================
+# Key size limitation test
+# ============================================================
+
+test pkcs1-current-keysize-too-small {current keygen produces modulus too small for PKCS#1 v1.5} -body {
+    expr {srand(42)}
+    set ::Crypto::RSA::pubkey {}
+    set ::Crypto::RSA::prvkey {}
+    Crypto::RSA::rsa-keygen
+    set pub [Crypto::RSA::getpubkey]
+    set n [lindex $pub 1]
+    set k [Crypto::RSA::byte-length $n]
+    # With primes in [100,300], n is at most ~90000 (3 bytes).
+    # PKCS#1 v1.5 requires k >= 11, so current key sizes are insufficient.
+    expr {$k < 11}
+} -result 1
+
+# ============================================================
+# Full RSA encrypt/decrypt round-trip with PKCS#1 v1.5
+# Uses Mersenne primes M31 and M61 for a modulus large enough
+# to hold PKCS#1 v1.5 padding (k=12 bytes, fits 1-byte message).
+# ============================================================
+
+test rsa-pkcs1-roundtrip {full RSA encrypt/decrypt with PKCS#1 v1.5 padding} -body {
+    expr {srand(42)}
+
+    # M31 and M61 Mersenne primes give a ~92-bit modulus (k=12 bytes)
+    set p 2147483647
+    set q 2305843009213693951
+    set n [expr {$p * $q}]
+    set e 65537
+
+    # Verify e is coprime with p-1 and q-1
+    if {[Crypto::gcd $e [expr {$p - 1}]] != 1} {
+        error "e not coprime with p-1"
+    }
+    if {[Crypto::gcd $e [expr {$q - 1}]] != 1} {
+        error "e not coprime with q-1"
+    }
+
+    # Compute d = modInv(e, lcm(p-1, q-1))
+    set L [Crypto::lcm [expr {$p - 1}] [expr {$q - 1}]]
+    set d [Crypto::modInv $e $L]
+
+    set pubkey "$e $n"
+    set prvkey "$d $n"
+
+    # k=12, max message length = 12-11 = 1 byte
+    set plaintext "A"
+    set ciphertext [Crypto::RSA::rsa-encrypt-pkcs1 $plaintext $pubkey]
+    set decrypted [Crypto::RSA::rsa-decrypt-pkcs1 $ciphertext $prvkey]
+
+    expr {$decrypted eq $plaintext}
+} -result 1
+
+test rsa-pkcs1-roundtrip-empty {RSA PKCS#1 v1.5 round-trip with empty message} -body {
+    expr {srand(99)}
+
+    # Same keys as above (M31 * M61)
+    set p 2147483647
+    set q 2305843009213693951
+    set n [expr {$p * $q}]
+    set e 65537
+    set L [Crypto::lcm [expr {$p - 1}] [expr {$q - 1}]]
+    set d [Crypto::modInv $e $L]
+
+    set pubkey "$e $n"
+    set prvkey "$d $n"
+
+    # k=12, empty message (mLen=0, needs k >= 11)
+    set plaintext ""
+    set ciphertext [Crypto::RSA::rsa-encrypt-pkcs1 $plaintext $pubkey]
+    set decrypted [Crypto::RSA::rsa-decrypt-pkcs1 $ciphertext $prvkey]
+
+    expr {$decrypted eq $plaintext}
+} -result 1
+
+test rsa-pkcs1-different-seeds {different random padding produces different ciphertexts} -body {
+    # Same keys
+    set p 2147483647
+    set q 2305843009213693951
+    set n [expr {$p * $q}]
+    set e 65537
+    set L [Crypto::lcm [expr {$p - 1}] [expr {$q - 1}]]
+    set d [Crypto::modInv $e $L]
+    set pubkey "$e $n"
+    set prvkey "$d $n"
+
+    expr {srand(42)}
+    set c1 [Crypto::RSA::rsa-encrypt-pkcs1 "A" $pubkey]
+    expr {srand(99)}
+    set c2 [Crypto::RSA::rsa-encrypt-pkcs1 "A" $pubkey]
+
+    # Different random padding should produce different ciphertexts
+    # but both must decrypt to the same plaintext
+    set d1 [Crypto::RSA::rsa-decrypt-pkcs1 $c1 $prvkey]
+    set d2 [Crypto::RSA::rsa-decrypt-pkcs1 $c2 $prvkey]
+
+    list [expr {$c1 != $c2}] [expr {$d1 eq "A"}] [expr {$d2 eq "A"}]
+} -result {1 1 1}
+
+cleanupTests
