@@ -1,12 +1,12 @@
-# Swish
+# rsa-tcl
 
-A Tcl library implementing RSA cryptography with Miller-Rabin primality testing.
+A pure-Tcl library implementing RSA cryptography with Miller-Rabin primality testing.
 
 **Author:** Reese Krome
 
 ## Overview
 
-Swish provides a pure-Tcl implementation of RSA key generation, encryption, and decryption. It includes a Miller-Rabin primality test (loosely based on the Baillie–PSW approach) and supporting number-theory utilities such as GCD, extended GCD, modular inverse, and LCM.
+rsa-tcl provides a pure-Tcl implementation of RSA key generation, encryption, and decryption. It includes a Miller-Rabin primality test (loosely based on the Baillie–PSW approach) and supporting number-theory utilities such as GCD, extended GCD, modular inverse, and LCM.
 
 Key generation follows the method described by Burt Kaliski at RSA Labs ([reference PDF](http://www.mathaware.org/mam/06/Kaliski.pdf)).
 
@@ -15,7 +15,7 @@ Key generation follows the method described by Burt Kaliski at RSA Labs ([refere
 ## Quick Start
 
 ```tcl
-source swish.tcl
+source rsa.tcl
 
 # Generate an RSA keypair
 Crypto::RSA::rsa-keygen
@@ -109,8 +109,8 @@ Test fixture data lives in `tests/fixtures/`:
 ## Project Structure
 
 ```
-swish/
-├── swish.tcl              # Main library — Crypto and Crypto::RSA namespaces
+rsa-tcl/
+├── rsa.tcl                # Main library — Crypto and Crypto::RSA namespaces
 ├── tests/
 │   ├── all.tcl            # Test runner
 │   ├── rsa.test           # RSA and math utility tests
@@ -127,13 +127,13 @@ swish/
 ```bash
 # Use interactively
 tclsh
-% source swish.tcl
+% source rsa.tcl
 % Crypto::RSA::isprime 104729
 num is probably prime
 
 # Run the built-in encrypt/decrypt demo
 tclsh
-% source swish.tcl
+% source rsa.tcl
 % Crypto::RSA::rsa-encrypt-decrypt-test
 ```
 

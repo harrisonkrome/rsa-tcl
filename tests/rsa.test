@@ -4,10 +4,10 @@ namespace import ::tcltest::*
 # Record cwd before sourcing, to verify no side effect.
 set _pre_source_dir [pwd]
 
-# Source swish.tcl to load all Crypto::RSA procs.
-source [file join [file dirname [file normalize [info script]]] .. swish.tcl]
+# Source rsa.tcl to load all Crypto::RSA procs.
+source [file join [file dirname [file normalize [info script]]] .. rsa.tcl]
 
-test source-no-cd-side-effect {sourcing swish.tcl does not change cwd} -body {
+test source-no-cd-side-effect {sourcing rsa.tcl does not change cwd} -body {
     expr {[pwd] eq $_pre_source_dir}
 } -result 1
 

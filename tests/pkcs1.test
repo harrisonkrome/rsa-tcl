@@ -1,8 +1,8 @@
 package require tcltest
 namespace import ::tcltest::*
 
-# Source swish.tcl (runs demo at end, catch output)
-catch {source [file join [file dirname [file normalize [info script]]] .. swish.tcl]}
+# Source rsa.tcl to load all Crypto::RSA procs.
+source [file join [file dirname [file normalize [info script]]] .. rsa.tcl]
 
 # ============================================================
 # Helper conversion proc tests
