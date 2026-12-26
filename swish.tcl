@@ -66,19 +66,21 @@ namespace eval Crypto {
                     continue
                 }
 
-                # for the number of found base 2 factors
-                for {set index 0} {$index < $basecounter} {incr index} {
+                # Square x up to r-1 times; if any squaring yields n-1,
+                # this witness is inconclusive (continue to next witness).
+                set found 0
+                for {set index 0} {$index < [expr {$r - 1}]} {incr index} {
                     variable x
                     # puts "($a ^ $d mod $num) = $x"
                     set x [expr { $x ** 2 % $num }]
-                    if {[expr { $x == $n}]} { 
-                        # if the continued squaring of x, mod num 
-                        # returns num-1 or 1, then num is probably prime or 'a' is a strong liar
+                    if {[expr { $x == $n}]} {
+                        set found 1
                         break
                     }
-                    # if the continued squaring of x, mod num
-                    # returns [2,num-2], then 'a' is a witness for the compositeness of num 
-                    # and previous 'a's were in fact strong liars
+                }
+                if {!$found} {
+                    # None of the squarings produced n-1, so 'a' is a
+                    # witness for the compositeness of num.
                     puts "$a is a witness to the compositeness of $num. "
                     return {composite}
                 }
@@ -130,8 +132,8 @@ namespace eval Crypto {
             puts $prvkey
 
             # set the input data
-            cd ..
-            set plaintext [gets [open {./inputmessage.txt}]]
+            set scriptdir [file dirname [file normalize [info script]]]
+            set plaintext [gets [open [file join $scriptdir inputmessage.txt]]]
             puts "input data: $plaintext"
 
             set strlen [string length $plaintext]

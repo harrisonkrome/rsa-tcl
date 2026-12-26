@@ -1,16 +1,9 @@
 package require tcltest
 namespace import ::tcltest::*
 
-# Save cwd — the demo at the end of swish.tcl does "cd .." which changes it
-set _saved_dir [pwd]
-
-# Source swish.tcl — this runs the demo at the end, which will error
-# because inputmessage.txt can't be found after "cd .."
-# All procs are defined before the demo runs, so catch is safe
+# Source swish.tcl — this runs the demo at the end (prints output, uses
+# randomness).  All procs are defined before the demo runs, so catch is safe.
 catch {source [file join [file dirname [file normalize [info script]]] .. swish.tcl]}
-
-# Restore cwd after the demo's cd ..
-cd $_saved_dir
 
 # Helper: modular exponentiation for efficient RSA round-trip verification
 # The original code uses expr {m ** e % n} which is correct but slow for large
@@ -177,9 +170,6 @@ test trialdivision-4 {even number detected} -body {
 
 test isprime-known-primes {primes from primes.txt correctly identified} -body {
     # These are all > 99 so trialdivision won't self-divide.
-    # Only primes where (p-1) has at most 2 factors of 2 (r <= 2) are
-    # used, because the miller-rabin inner loop returns after one
-    # squaring step, which can misidentify primes with r >= 3.
     set primes {30011 30013 30029 32003 32999}
     set all_prime 1
     foreach p $primes {
@@ -206,14 +196,11 @@ test isprime-known-composites {composites from composite.txt correctly identifie
 } -result 1
 
 test isprime-keygen-range {primes in key generation range 100-300} -body {
-    # These primes are what rsa-keygen selects from.
-    # Excludes primes where (p-1) is divisible by 8 (r >= 3):
-    # 113, 137, 193, 233, 241, 257, 281
-    # The miller-rabin inner loop returns after one squaring step,
-    # which can misidentify those primes with certain witnesses.
-    set primes {101 103 107 109 127 131 139 149 151 157 163
-                167 173 179 181 191 197 199 211 223 227 229
-                239 251 263 269 271 277 283 293}
+    # All primes in the rsa-keygen candidate range, including those
+    # where (p-1) is divisible by 8+ (r >= 3): 113 137 193 233 241 257 281.
+    set primes {101 103 107 109 113 127 131 137 139 149 151 157 163
+                167 173 179 181 191 193 197 199 211 223 227 229
+                233 239 241 251 257 263 269 271 277 281 283 293}
     set all_prime 1
     foreach p $primes {
         expr {srand(42)}
