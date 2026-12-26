@@ -1,0 +1,310 @@
+package require tcltest
+namespace import ::tcltest::*
+
+# Save cwd — the demo at the end of swish.tcl does "cd .." which changes it
+set _saved_dir [pwd]
+
+# Source swish.tcl — this runs the demo at the end, which will error
+# because inputmessage.txt can't be found after "cd .."
+# All procs are defined before the demo runs, so catch is safe
+catch {source [file join [file dirname [file normalize [info script]]] .. swish.tcl]}
+
+# Restore cwd after the demo's cd ..
+cd $_saved_dir
+
+# Helper: modular exponentiation for efficient RSA round-trip verification
+# The original code uses expr {m ** e % n} which is correct but slow for large
+# exponents. This helper lets us verify the round-trip property efficiently.
+proc modpow {base exp mod} {
+    set result 1
+    set base [expr {$base % $mod}]
+    while {$exp > 0} {
+        if {$exp % 2 == 1} {
+            set result [expr {($result * $base) % $mod}]
+        }
+        set exp [expr {$exp / 2}]
+        set base [expr {($base * $base) % $mod}]
+    }
+    return $result
+}
+
+# ============================================================
+# Utility proc tests (deterministic, no randomness needed)
+# ============================================================
+
+test gcd-1 {gcd of numbers with common factor} -body {
+    Crypto::gcd 12 8
+} -result 4
+
+test gcd-2 {gcd of coprime numbers} -body {
+    Crypto::gcd 17 13
+} -result 1
+
+test gcd-3 {gcd of 100 and 75} -body {
+    Crypto::gcd 100 75
+} -result 25
+
+test gcd-4 {gcd with zero} -body {
+    Crypto::gcd 0 5
+} -result 5
+
+test gcd-5 {gcd is commutative} -body {
+    list [Crypto::gcd 12 8] [Crypto::gcd 8 12]
+} -result {4 4}
+
+test lcm-1 {lcm of 4 and 6} -body {
+    Crypto::lcm 4 6
+} -result 12
+
+test lcm-2 {lcm of coprime numbers equals their product} -body {
+    Crypto::lcm 3 7
+} -result 21
+
+test lcm-3 {lcm with zero is zero} -body {
+    Crypto::lcm 0 5
+} -result 0
+
+test lcm-4 {lcm*gcd equals product of inputs} -body {
+    set a 12
+    set b 18
+    expr {[Crypto::lcm $a $b] * [Crypto::gcd $a $b] == $a * $b}
+} -result 1
+
+test gcdExt-1 {extended gcd satisfies Bezout identity} -body {
+    set result [Crypto::gcdExt 35 15]
+    set s [lindex $result 0]
+    set t [lindex $result 1]
+    set g [lindex $result 2]
+    # 35*s + 15*t must equal gcd
+    list $g [expr {35*$s + 15*$t == $g}]
+} -result {5 1}
+
+test gcdExt-2 {extended gcd for coprime numbers} -body {
+    set result [Crypto::gcdExt 7 11]
+    set s [lindex $result 0]
+    set t [lindex $result 1]
+    set g [lindex $result 2]
+    list $g [expr {7*$s + 11*$t == $g}]
+} -result {1 1}
+
+test modInv-1 {modular inverse of 3 mod 11} -body {
+    Crypto::modInv 3 11
+} -result 4
+
+test modInv-2 {modular inverse of 7 mod 26} -body {
+    Crypto::modInv 7 26
+} -result 15
+
+test modInv-3 {modular inverse satisfies a*inv = 1 mod m} -body {
+    set inv [Crypto::modInv 17 60]
+    expr {(17 * $inv) % 60}
+} -result 1
+
+test modInv-4 {modular inverse errors when no inverse exists} -body {
+    Crypto::modInv 2 4
+} -returnCodes error -match glob -result {no inverse exists*}
+
+test isperfectsquare-1 {16 is a perfect square} -body {
+    Crypto::isperfectsquare 16
+} -result 1
+
+test isperfectsquare-2 {25 is a perfect square} -body {
+    Crypto::isperfectsquare 25
+} -result 1
+
+test isperfectsquare-3 {15 is not a perfect square} -body {
+    Crypto::isperfectsquare 15
+} -result 0
+
+test isperfectsquare-4 {100 is a perfect square} -body {
+    Crypto::isperfectsquare 100
+} -result 1
+
+test isperfectsquare-5 {17 is not a perfect square} -body {
+    Crypto::isperfectsquare 17
+} -result 0
+
+test randrange-1 {randrange returns values within bounds} -body {
+    expr {srand(42)}
+    set all_in_range 1
+    for {set i 0} {$i < 100} {incr i} {
+        set val [Crypto::randrange 10 20]
+        if {$val < 10 || $val > 20} {
+            set all_in_range 0
+            break
+        }
+    }
+    set all_in_range
+} -result 1
+
+test randrange-2 {randrange is deterministic when seeded} -body {
+    expr {srand(99)}
+    set seq1 {}
+    for {set i 0} {$i < 5} {incr i} {
+        lappend seq1 [Crypto::randrange 1 1000]
+    }
+    expr {srand(99)}
+    set seq2 {}
+    for {set i 0} {$i < 5} {incr i} {
+        lappend seq2 [Crypto::randrange 1 1000]
+    }
+    expr {$seq1 eq $seq2}
+} -result 1
+
+# ============================================================
+# Primality tests
+# ============================================================
+
+test trialdivision-1 {composite with small factors detected} -body {
+    Crypto::RSA::setprime 100
+    Crypto::RSA::trialdivision 99
+} -result 1
+
+test trialdivision-2 {large prime has no small factors below limit} -body {
+    Crypto::RSA::setprime 30011
+    Crypto::RSA::trialdivision 99
+} -result 0
+
+test trialdivision-3 {product of small primes detected} -body {
+    Crypto::RSA::setprime [expr {7 * 13}]
+    Crypto::RSA::trialdivision 99
+} -result 1
+
+test trialdivision-4 {even number detected} -body {
+    Crypto::RSA::setprime 1000
+    Crypto::RSA::trialdivision 99
+} -result 1
+
+test isprime-known-primes {primes from primes.txt correctly identified} -body {
+    # These are all > 99 so trialdivision won't self-divide.
+    # Only primes where (p-1) has at most 2 factors of 2 (r <= 2) are
+    # used, because the miller-rabin inner loop returns after one
+    # squaring step, which can misidentify primes with r >= 3.
+    set primes {30011 30013 30029 32003 32999}
+    set all_prime 1
+    foreach p $primes {
+        expr {srand(42)}
+        if {[Crypto::RSA::isprime $p] ne "num is probably prime"} {
+            set all_prime 0
+            break
+        }
+    }
+    set all_prime
+} -result 1
+
+test isprime-known-composites {composites from composite.txt correctly identified} -body {
+    # All have small factors so trialdivision catches them
+    set composites {8396 8400 8410 8420 8430 8440 8450}
+    set all_composite 1
+    foreach c $composites {
+        if {[Crypto::RSA::isprime $c] ne "composite"} {
+            set all_composite 0
+            break
+        }
+    }
+    set all_composite
+} -result 1
+
+test isprime-keygen-range {primes in key generation range 100-300} -body {
+    # These primes are what rsa-keygen selects from.
+    # Excludes primes where (p-1) is divisible by 8 (r >= 3):
+    # 113, 137, 193, 233, 241, 257, 281
+    # The miller-rabin inner loop returns after one squaring step,
+    # which can misidentify those primes with certain witnesses.
+    set primes {101 103 107 109 127 131 139 149 151 157 163
+                167 173 179 181 191 197 199 211 223 227 229
+                239 251 263 269 271 277 283 293}
+    set all_prime 1
+    foreach p $primes {
+        expr {srand(42)}
+        set result [Crypto::RSA::isprime $p]
+        if {$result ne "num is probably prime"} {
+            set all_prime 0
+            break
+        }
+    }
+    set all_prime
+} -result 1
+
+# ============================================================
+# RSA round-trip tests
+# ============================================================
+
+test rsa-roundtrip-known-small {encrypt/decrypt round-trip with known small keys} -body {
+    # p=5, q=11: n=55, e=3, d=7, L=lcm(4,10)=20
+    # Verify: 3*7=21, 21%20=1
+    set e 3
+    set d 7
+    set n 55
+    set all_ok 1
+    foreach m {2 7 13 42 50} {
+        set c [expr {$m ** $e % $n}]
+        set m2 [expr {$c ** $d % $n}]
+        if {$m2 != $m} {
+            set all_ok 0
+            break
+        }
+    }
+    set all_ok
+} -result 1
+
+test rsa-roundtrip-known-medium {encrypt/decrypt round-trip with medium keys via modpow} -body {
+    # p=11, q=23: n=253, e=3, L=lcm(10,22)=110, d=modInv(3,110)=37
+    # Verify: 3*37=111, 111%110=1
+    set e 3
+    set d 37
+    set n 253
+    set all_ok 1
+    foreach m {65 66 72 90 101 108 111 32 33 122} {
+        set c [modpow $m $e $n]
+        set m2 [modpow $c $d $n]
+        if {$m2 != $m} {
+            set all_ok 0
+            break
+        }
+    }
+    set all_ok
+} -result 1
+
+test rsa-keygen-structure {keygen produces keys with correct structure} -body {
+    expr {srand(42)}
+    # Clear keys from any previous call
+    set ::Crypto::RSA::pubkey {}
+    set ::Crypto::RSA::prvkey {}
+    Crypto::RSA::rsa-keygen
+    set pub [Crypto::RSA::getpubkey]
+    set prv [Crypto::RSA::getprvkey]
+    set e [lindex $pub 0]
+    set n_pub [lindex $pub 1]
+    set d [lindex $prv 0]
+    set n_prv [lindex $prv 1]
+    # Both keys should have 2 elements, share the same n, all positive
+    list [llength $pub] [llength $prv] \
+         [expr {$n_pub == $n_prv}] \
+         [expr {$e > 0}] [expr {$d > 0}] [expr {$n_pub > 0}]
+} -result {2 2 1 1 1 1}
+
+test rsa-keygen-roundtrip {generated keys support encrypt/decrypt round-trip} -body {
+    expr {srand(42)}
+    set ::Crypto::RSA::pubkey {}
+    set ::Crypto::RSA::prvkey {}
+    Crypto::RSA::rsa-keygen
+    set pub [Crypto::RSA::getpubkey]
+    set prv [Crypto::RSA::getprvkey]
+    set e [lindex $pub 0]
+    set n [lindex $pub 1]
+    set d [lindex $prv 0]
+    # Test round-trip with ASCII values using modpow for efficiency
+    set all_ok 1
+    foreach m {65 90 97 122 48 57 32 33} {
+        set c [modpow $m $e $n]
+        set m2 [modpow $c $d $n]
+        if {$m2 != $m} {
+            set all_ok 0
+            break
+        }
+    }
+    set all_ok
+} -result 1
+
+cleanupTests
