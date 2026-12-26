@@ -108,7 +108,8 @@ namespace eval Crypto {
             # tests each number in the list and tests primality
             # requires a file with a space separated list of primes
 
-            set primes [gets [open {./primes.txt}]]
+            set scriptdir [file dirname [file normalize [info script]]]
+            set primes [gets [open [file join $scriptdir tests fixtures primes.txt]]]
             foreach prime $primes {
                 puts [isprime $prime]
             }
@@ -123,7 +124,7 @@ namespace eval Crypto {
 
             # set the input data
             set scriptdir [file dirname [file normalize [info script]]]
-            set plaintext [gets [open [file join $scriptdir inputmessage.txt]]]
+            set plaintext [gets [open [file join $scriptdir tests fixtures sample-message.txt]]]
             puts "input data: $plaintext"
 
             set strlen [string length $plaintext]
@@ -410,6 +411,3 @@ namespace eval Crypto {
         return $result
     }
 }
-
-
-Crypto::RSA::rsa-encrypt-decrypt-test

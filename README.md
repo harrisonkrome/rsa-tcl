@@ -98,35 +98,43 @@ General-purpose math utilities used by the RSA implementation.
 
 ## Data Files
 
+Test fixture data lives in `tests/fixtures/`:
+
 | File | Description |
 |------|-------------|
-| `primes.txt` | Tab-separated list of known primes, used by `test-primes` for validation. |
-| `inputmessage.txt` | Sample plaintext message used by `rsa-encrypt-decrypt-test`. |
-| `composite.txt` | Space-separated list of composite numbers (for testing). |
+| `tests/fixtures/primes.txt` | Tab-separated list of known primes, used by `test-primes` for validation. |
+| `tests/fixtures/sample-message.txt` | Sample plaintext message used by `rsa-encrypt-decrypt-test`. |
+| `tests/fixtures/composites.txt` | Space-separated list of composite numbers (for testing). |
 
 ## Project Structure
 
 ```
 swish/
-├── swish.tcl          # Main library — Crypto and Crypto::RSA namespaces
-├── primes.txt         # Known primes for testing
-├── inputmessage.txt   # Sample plaintext for encrypt/decrypt test
-├── composite.txt      # Composite numbers for testing
-├── todos.md           # Project backlog
-└── brain/             # Persistent memory (Obsidian vault)
+├── swish.tcl              # Main library — Crypto and Crypto::RSA namespaces
+├── tests/
+│   ├── all.tcl            # Test runner
+│   ├── rsa.test           # RSA and math utility tests
+│   └── fixtures/
+│       ├── primes.txt     # Known primes for testing
+│       ├── composites.txt # Composite numbers for testing
+│       └── sample-message.txt  # Sample plaintext for encrypt/decrypt test
+├── todos.md               # Project backlog
+└── brain/                 # Persistent memory (Obsidian vault)
 ```
 
 ## Running
 
 ```bash
-# Run the built-in encrypt/decrypt demo
-tclsh swish.tcl
-
 # Use interactively
 tclsh
 % source swish.tcl
 % Crypto::RSA::isprime 104729
 num is probably prime
+
+# Run the built-in encrypt/decrypt demo
+tclsh
+% source swish.tcl
+% Crypto::RSA::rsa-encrypt-decrypt-test
 ```
 
 ## Limitations
@@ -134,5 +142,5 @@ num is probably prime
 - **Small key sizes** — Primes are selected from [100, 300], producing moduli around 10,000–90,000. Real RSA uses 2048+ bit keys.
 - **No padding** — Encryption is raw textbook RSA (m^e mod n) with no OAEP or PKCS#1 padding.
 - **Character-by-character** — Each ASCII character is encrypted independently, making it vulnerable to frequency analysis.
-- **Non-deterministic keygen** — `rsa-keygen` can fail if the randomly chosen `e` is not coprime to `(q-1)`, requiring a retry.
+- **Non-deterministic keygen** — `rsa-keygen` retries if the randomly chosen `e` is not coprime to `(p-1)` or `(q-1)`, up to a configurable limit.
 - **Floating-point sqrt** — `isperfectsquare` uses floating-point arithmetic, which may be inaccurate for very large numbers.
