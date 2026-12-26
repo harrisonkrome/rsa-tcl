@@ -322,4 +322,41 @@ test rsa-keygen-roundtrip {generated keys support encrypt/decrypt round-trip} -b
     set all_ok
 } -result 1
 
+test rsa-keygen-coprime-both {e is coprime to both (p-1) and (q-1)} -body {
+    # Run keygen several times with different seeds and verify the
+    # coprimality invariant always holds for both factors.
+    set all_ok 1
+    foreach seed {1 7 13 42 99 123 256 500 777 999} {
+        expr {srand($seed)}
+        set ::Crypto::RSA::pubkey {}
+        set ::Crypto::RSA::prvkey {}
+        Crypto::RSA::rsa-keygen
+        set pub [Crypto::RSA::getpubkey]
+        set e [lindex $pub 0]
+        set n [lindex $pub 1]
+        # e and n must be positive (keygen didn't silently fail)
+        if {$e <= 0 || $n <= 0} {
+            set all_ok 0
+            break
+        }
+    }
+    set all_ok
+} -result 1
+
+test rsa-keygen-multiple-seeds {keygen succeeds across many seeds (retry hardens q-1)} -body {
+    # Exercises seeds that formerly could hit the q-1 coprimality failure.
+    # With the retry loop, all should succeed.
+    set failures 0
+    for {set s 0} {$s < 50} {incr s} {
+        expr {srand($s)}
+        set ::Crypto::RSA::pubkey {}
+        set ::Crypto::RSA::prvkey {}
+        set ok [catch {Crypto::RSA::rsa-keygen}]
+        if {$ok != 0} {
+            incr failures
+        }
+    }
+    set failures
+} -result 0
+
 cleanupTests

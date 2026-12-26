@@ -169,7 +169,6 @@ namespace eval Crypto {
             # tries to select large primes p and q
             # computes n as pq
             # computes e to be coprime with p-1, q-1
-                # sometimes fails at this
             # computes d to be the modular inverse of e mod n
             # sets the pubkey variable to be e, n
             # sets the prvkey variable to be d, n
@@ -193,14 +192,15 @@ namespace eval Crypto {
 
             set e [Crypto::randrange 3 [expr {$n - 1}]]
 
-            # pick random values for e until an e is found that is coprime to p-1, q-1
-            while {[Crypto::gcd $e [expr {$prand - 1}]] != 1} {
+            # pick random values for e until an e is found that is coprime to p-1 and q-1
+            set _retries 0
+            set _maxretries 1000
+            while {[Crypto::gcd $e [expr {$prand - 1}]] != 1 || [Crypto::gcd $e [expr {$qrand - 1}]] != 1} {
                 set e [Crypto::randrange 3 [expr {$n - 1}]]
-            }
-
-            if {[Crypto::gcd $e [expr {$qrand - 1}]] != 1} {
-                puts {critical failure: e was not coprime with q. try again}
-                return;
+                incr _retries
+                if {$_retries >= $_maxretries} {
+                    return -code error "rsa-keygen: could not find e coprime to (p-1) and (q-1) after $_maxretries attempts"
+                }
             }
 
             # compute L to be the least common multiple of p-1, q-1
