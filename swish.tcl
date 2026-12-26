@@ -1,7 +1,7 @@
 namespace eval Crypto {
-    # functions that implement useful mathmatical algorithms used in cryptography
+    # functions that implement useful mathematical algorithms used in cryptography
     # Auth: Reese Krome
-    
+
     namespace eval RSA {
         # functions that implement RSA math and primality tests
         # simple encryption and decryption with non-standard key formats
@@ -10,7 +10,6 @@ namespace eval Crypto {
         variable num 0
         variable pubkey {}
         variable prvkey {}
-        
 
         proc getpubkey {} {
             variable pubkey
@@ -26,7 +25,7 @@ namespace eval Crypto {
             set num $prime
         }
         proc miller-rabin {max witnesscounter} {
-            # An implementation of the Miller-Rabin primality test 
+            # An implementation of the Miller-Rabin primality test
             #    max: the maximum number of base 2 factors to find
             #    witnesscounter: the maximum number of witnesses to find
 
@@ -42,26 +41,21 @@ namespace eval Crypto {
                 if {[expr {$n % (2 ** $idx) == 0}]} {
                     set d [expr { $n / (2**$idx) }]
                     set r $idx
-                    # puts "$n has a factor 2^$r * $d"
-                    # a base 2 factor has been found
                     incr basecounter
                 }
             }
-            # puts "\$n = $n\n\$d = $d\n\$r = $r"
-            
-            if {[expr $basecounter == 0]} {
+
+            if {[expr {$basecounter == 0}]} {
                 # if no base 2 factors, check if its a perfect square
                 if {[isperfectsquare $n]} {
                     return {composite}
                 }
             }
 
-            # puts "Entering WitnessLoop"
             for {set k 0} {$k < $witnesscounter} {incr k} {
                 variable x
-                set a [Crypto::randrange 2 [expr $num - 2]]
+                set a [Crypto::randrange 2 [expr {$num - 2}]]
                 set x [expr { $a ** $d % $num } ]
-                # puts "$a ** $d % $num = $x"
                 if {[expr {$x == 1 || $x == $n}]} {
                     continue
                 }
@@ -71,7 +65,6 @@ namespace eval Crypto {
                 set found 0
                 for {set index 0} {$index < [expr {$r - 1}]} {incr index} {
                     variable x
-                    # puts "($a ^ $d mod $num) = $x"
                     set x [expr { $x ** 2 % $num }]
                     if {[expr { $x == $n}]} {
                         set found 1
@@ -81,7 +74,6 @@ namespace eval Crypto {
                 if {!$found} {
                     # None of the squarings produced n-1, so 'a' is a
                     # witness for the compositeness of num.
-                    puts "$a is a witness to the compositeness of $num. "
                     return {composite}
                 }
             }
@@ -116,7 +108,7 @@ namespace eval Crypto {
         }
         proc test-primes {} {
             # tests each number in the list and tests primality
-            # requires a file with a space separated list of primes 
+            # requires a file with a space separated list of primes
 
             set primes [gets [open {./primes.txt}]]
             foreach prime $primes {
@@ -124,9 +116,9 @@ namespace eval Crypto {
             }
         }
         proc rsa-encrypt-decrypt-test {} {
-            # generate keys 
+            # generate keys
             rsa-keygen
-            variable pubkey 
+            variable pubkey
             variable prvkey
             puts $pubkey
             puts $prvkey
@@ -150,7 +142,7 @@ namespace eval Crypto {
 
             foreach element $plainnumeric {
                 # m^e mod n
-                lappend numericcipher [expr (int($element) ** [lindex $pubkey 0]) % [lindex $pubkey 1]]
+                lappend numericcipher [expr {(int($element) ** [lindex $pubkey 0]) % [lindex $pubkey 1]}]
             }
             puts "numeric cipher data: $numericcipher"
 
@@ -162,7 +154,7 @@ namespace eval Crypto {
 
             foreach element $numericcipher {
                 # c^d mod n
-                lappend numericplain [expr (int($element) ** [lindex $prvkey 0]) % [lindex $prvkey 1]]
+                lappend numericplain [expr {(int($element) ** [lindex $prvkey 0]) % [lindex $prvkey 1]}]
             }
             puts "decrypted numeric data: $numericplain"
 
@@ -187,7 +179,7 @@ namespace eval Crypto {
             set prand [Crypto::randrange 100 300]
             set qrand [Crypto::randrange 100 300]
 
-            # check if the number is prime, if compositie try again
+            # check if the number is prime, if composite try again
             while {[isprime $prand] eq {composite}} {
                 set prand [Crypto::randrange 100 300]
             }
@@ -196,39 +188,32 @@ namespace eval Crypto {
                 set qrand [Crypto::randrange 100 300]
             }
 
-            set n [expr $prand * $qrand]
+            set n [expr {$prand * $qrand}]
 
-            # puts "p: $prand q: $qrand n: $n"
-
-            # select an odd public exponent between 3, n-1 
+            # select an odd public exponent between 3, n-1
             # that is relatively prime to p-1 and q-1
 
-            set e [Crypto::randrange 3 [expr $n - 1]]
+            set e [Crypto::randrange 3 [expr {$n - 1}]]
 
             # pick random values for e until an e is found that is coprime to p-1, q-1
-            while {[Crypto::gcd $e [expr $prand - 1]] != 1} {
-                set e [Crypto::randrange 3 [expr $n - 1]]
+            while {[Crypto::gcd $e [expr {$prand - 1}]] != 1} {
+                set e [Crypto::randrange 3 [expr {$n - 1}]]
             }
 
-            if {[Crypto::gcd $e [expr $qrand - 1]] != 1} {
+            if {[Crypto::gcd $e [expr {$qrand - 1}]] != 1} {
                 puts {critical failure: e was not coprime with q. try again}
                 return;
             }
 
-            # puts "p: $prand q: $qrand n: $n e: $e"
-
             # compute L to be the least common multiple of p-1, q-1
             # de ≡ 1 ( mod L )
-            set L [Crypto::lcm [expr $prand - 1] [expr $qrand - 1]]
+            set L [Crypto::lcm [expr {$prand - 1}] [expr {$qrand - 1}]]
             puts "p: $prand q: $qrand n: $n e: $e L: $L"
 
             # compute d to be the modular inverse of e mod L
-            set d [Crypto::modInv $e $L] 
+            set d [Crypto::modInv $e $L]
 
-            # puts "p: $prand q: $qrand n: $n e: $e L: $L d: $d"
-            
             # e*d mod L should be 1
-            # puts [expr ($e * $d % $L)]
 
             variable pubkey
             variable prvkey
@@ -242,14 +227,14 @@ namespace eval Crypto {
         # check if a number is a perfect square
         variable square
         set square [::tcl::mathfunc::sqrt $testnumber]
-        return [expr abs($square - int($square)) > 0 ? 0 : 1]
-    } 
+        return [expr {abs($square - int($square)) > 0 ? 0 : 1}]
+    }
     proc gcd {p q} {
         while 1 {
             if {![set p [expr {$p % $q}]]} {return [expr { $q>0 ? $q : -$q }]}
             if {![set q [expr {$q % $p}]]} {return [expr { $p>0 ? $p : -$p }]}
         }
-    } 
+    }
     proc gcdExt {a b} {
         if {$b == 0} {
             return [list 1 0 $a]
@@ -278,12 +263,12 @@ namespace eval Crypto {
             set q [expr {$q % $p}]
             if {!$q} { return [expr {$m / $p}] }
         }
-    } 
-    proc randrange {min max} { 
+    }
+    proc randrange {min max} {
         # get a random number within a range
-        return [expr {int(rand()*($max - $min + 1)) + $min}] 
-    }             
-} 
+        return [expr {int(rand()*($max - $min + 1)) + $min}]
+    }
+}
 
 
 Crypto::RSA::rsa-encrypt-decrypt-test
