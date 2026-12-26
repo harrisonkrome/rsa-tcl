@@ -30,9 +30,9 @@ namespace eval Crypto {
             #    witnesscounter: the maximum number of witnesses to find
 
             variable num
-            variable basecounter 0
-            variable d 0
-            variable r 0
+            set basecounter 0
+            set d 0
+            set r 0
 
             set n [expr {$num - 1}]
 
@@ -53,7 +53,6 @@ namespace eval Crypto {
             }
 
             for {set k 0} {$k < $witnesscounter} {incr k} {
-                variable x
                 set a [Crypto::randrange 2 [expr {$num - 2}]]
                 set x [expr { $a ** $d % $num } ]
                 if {[expr {$x == 1 || $x == $n}]} {
@@ -64,7 +63,6 @@ namespace eval Crypto {
                 # this witness is inconclusive (continue to next witness).
                 set found 0
                 for {set index 0} {$index < [expr {$r - 1}]} {incr index} {
-                    variable x
                     set x [expr { $x ** 2 % $num }]
                     if {[expr { $x == $n}]} {
                         set found 1
@@ -225,7 +223,6 @@ namespace eval Crypto {
 
     proc isperfectsquare {testnumber} {
         # check if a number is a perfect square
-        variable square
         set square [::tcl::mathfunc::sqrt $testnumber]
         return [expr {abs($square - int($square)) > 0 ? 0 : 1}]
     }
