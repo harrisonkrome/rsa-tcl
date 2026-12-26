@@ -21,17 +21,27 @@ which only worked if run from a subdirectory of the project root.
 locate `inputmessage.txt` relative to the script. Test `source-no-cd-side-effect`
 in `tests/rsa.test` verifies sourcing doesn't change cwd.
 
-## Remaining code quality issues
+## variable used as locals (fixed in commit 9901ce0)
 
-- **`variable` used as locals in `miller-rabin`**: `variable basecounter`,
-  `variable d`, `variable r`, `variable x` create namespace-level state
-  instead of proc-local variables. Should be plain `set` for locals.
-  Same issue in `isperfectsquare` with `variable square`.
+`miller-rabin` used `variable basecounter`, `variable d`, `variable r`,
+`variable x` — these create namespace-level state instead of proc-local
+variables. Same issue in `isperfectsquare` with `variable square`.
+
+**Fix**: Replaced all with plain `set` for correct proc-local scoping.
+
+## rsa-keygen asymmetric error handling (fixed in commit eb67b78)
+
+Coprimality of `e` with `p-1` retried in a loop, but the `q-1` check
+just printed an error and returned with no keys.
+
+**Fix**: Combined both coprimality checks into a single retry loop with
+a 1000-attempt limit. On exhaustion, raises a proper Tcl error via
+`return -code error` instead of silently returning empty keys. Tests
+`rsa-keygen-coprime-both` and `rsa-keygen-multiple-seeds` verify keygen
+succeeds across 50+ seeds.
+
+## Remaining code quality issues
 
 - **`test-primes` uses fragile relative path**: `open {./primes.txt}` has
   the same fragility that was fixed for `inputmessage.txt`. Should use
   `file dirname [file normalize [info script]]` pattern.
-
-- **`rsa-keygen` asymmetric error handling**: Coprimality of `e` with `p-1`
-  retries in a loop, but the `q-1` check just prints an error and returns
-  with no keys. Consider retrying or returning an error code.
