@@ -1,28 +1,37 @@
-# Miller-Rabin Implementation Bug
+# Miller-Rabin Implementation Bug (RESOLVED)
 
-## Issue
+## Issue (fixed in commit 1270635)
 
-The `miller-rabin` proc in `Crypto::RSA` has an inner loop that returns
-"composite" after a single squaring step fails to produce `-1 (mod n)`.
+The `miller-rabin` proc in `Crypto::RSA` had an inner loop that returned
+"composite" after a single squaring step failed to produce `-1 (mod n)`.
 In a correct Miller-Rabin, the loop should continue squaring up to `r-1`
 times and only conclude "composite" if **none** of them produce `-1`.
 
-## Impact
+**Fix**: The inner loop now uses a `found` flag, iterates `r-1` times,
+and only returns "composite" after the loop if no squaring produced `n-1`.
+Test `isprime-r3-primes` in `tests/rsa.test` covers primes with r >= 3
+(113, 137, 193, 233, 241, 257, 281) that previously failed.
 
-Primes where `(p-1)` is divisible by 8 or higher powers of 2 (r >= 3)
-may be falsely identified as composite. Examples from the 100-300 range
-used by `rsa-keygen`: 113, 137, 193, 233, 241, 257, 281.
+## cd side effect (fixed in commit 1270635)
 
-## Why it mostly works anyway
+`rsa-encrypt-decrypt-test` used `cd ..` before opening `./inputmessage.txt`,
+which only worked if run from a subdirectory of the project root.
 
-- For primes with r <= 2, the bug cannot trigger (the first squaring is
-  always sufficient to find `-1` by group theory).
-- `rsa-keygen` retries when `isprime` says "composite", so it still finds
-  primes — just skips the r >= 3 ones, reducing the candidate pool.
-- All primes in `primes.txt` (30011+) with r <= 2 are correctly identified.
+**Fix**: Replaced with `file dirname [file normalize [info script]]` to
+locate `inputmessage.txt` relative to the script. Test `source-no-cd-side-effect`
+in `tests/rsa.test` verifies sourcing doesn't change cwd.
 
-## Second pre-existing issue
+## Remaining code quality issues
 
-`tclsh swish.tcl` fails because `rsa-encrypt-decrypt-test` does `cd ..`
-before opening `./inputmessage.txt`, which only works if run from a
-subdirectory of the project root.
+- **`variable` used as locals in `miller-rabin`**: `variable basecounter`,
+  `variable d`, `variable r`, `variable x` create namespace-level state
+  instead of proc-local variables. Should be plain `set` for locals.
+  Same issue in `isperfectsquare` with `variable square`.
+
+- **`test-primes` uses fragile relative path**: `open {./primes.txt}` has
+  the same fragility that was fixed for `inputmessage.txt`. Should use
+  `file dirname [file normalize [info script]]` pattern.
+
+- **`rsa-keygen` asymmetric error handling**: Coprimality of `e` with `p-1`
+  retries in a loop, but the `q-1` check just prints an error and returns
+  with no keys. Consider retrying or returning an error code.
