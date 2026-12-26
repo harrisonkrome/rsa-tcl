@@ -215,7 +215,7 @@ test pkcs1-pad-reject-too-long {reject message that exceeds k-11} -body {
 # Key size limitation test
 # ============================================================
 
-test pkcs1-current-keysize-too-small {current keygen produces modulus too small for PKCS#1 v1.5} -body {
+test pkcs1-default-keysize-sufficient {default keygen produces modulus large enough for PKCS#1 v1.5} -body {
     expr {srand(42)}
     set ::Crypto::RSA::pubkey {}
     set ::Crypto::RSA::prvkey {}
@@ -223,9 +223,9 @@ test pkcs1-current-keysize-too-small {current keygen produces modulus too small 
     set pub [Crypto::RSA::getpubkey]
     set n [lindex $pub 1]
     set k [Crypto::RSA::byte-length $n]
-    # With primes in [100,300], n is at most ~90000 (3 bytes).
-    # PKCS#1 v1.5 requires k >= 11, so current key sizes are insufficient.
-    expr {$k < 11}
+    # With 512-bit primes (default), n is ~1024 bits (128 bytes).
+    # PKCS#1 v1.5 requires k >= 11, so default key sizes are sufficient.
+    expr {$k >= 11}
 } -result 1
 
 # ============================================================

@@ -201,8 +201,8 @@ test isprime-known-composites {composites from composite.txt correctly identifie
     set all_composite
 } -result 1
 
-test isprime-keygen-range {primes in key generation range 100-300} -body {
-    # All primes in the rsa-keygen candidate range, including those
+test isprime-keygen-range {small primes including those with high powers of 2 in p-1} -body {
+    # All primes in [101..293], including those
     # where (p-1) is divisible by 8+ (r >= 3): 113 137 193 233 241 257 281.
     set primes {101 103 107 109 113 127 131 137 139 149 151 157 163
                 167 173 179 181 191 193 197 199 211 223 227 229
@@ -285,7 +285,7 @@ test rsa-keygen-structure {keygen produces keys with correct structure} -body {
     # Clear keys from any previous call
     set ::Crypto::RSA::pubkey {}
     set ::Crypto::RSA::prvkey {}
-    Crypto::RSA::rsa-keygen
+    Crypto::RSA::rsa-keygen 32
     set pub [Crypto::RSA::getpubkey]
     set prv [Crypto::RSA::getprvkey]
     set e [lindex $pub 0]
@@ -302,7 +302,7 @@ test rsa-keygen-roundtrip {generated keys support encrypt/decrypt round-trip} -b
     expr {srand(42)}
     set ::Crypto::RSA::pubkey {}
     set ::Crypto::RSA::prvkey {}
-    Crypto::RSA::rsa-keygen
+    Crypto::RSA::rsa-keygen 32
     set pub [Crypto::RSA::getpubkey]
     set prv [Crypto::RSA::getprvkey]
     set e [lindex $pub 0]
@@ -329,7 +329,7 @@ test rsa-keygen-coprime-both {e is coprime to both (p-1) and (q-1)} -body {
         expr {srand($seed)}
         set ::Crypto::RSA::pubkey {}
         set ::Crypto::RSA::prvkey {}
-        Crypto::RSA::rsa-keygen
+        Crypto::RSA::rsa-keygen 32
         set pub [Crypto::RSA::getpubkey]
         set e [lindex $pub 0]
         set n [lindex $pub 1]
@@ -342,20 +342,157 @@ test rsa-keygen-coprime-both {e is coprime to both (p-1) and (q-1)} -body {
     set all_ok
 } -result 1
 
-test rsa-keygen-multiple-seeds {keygen succeeds across many seeds (retry hardens q-1)} -body {
-    # Exercises seeds that formerly could hit the q-1 coprimality failure.
-    # With the retry loop, all should succeed.
+test rsa-keygen-multiple-seeds {keygen succeeds across many seeds} -body {
+    # Exercises many seeds to ensure keygen never fails.
     set failures 0
     for {set s 0} {$s < 50} {incr s} {
         expr {srand($s)}
         set ::Crypto::RSA::pubkey {}
         set ::Crypto::RSA::prvkey {}
-        set ok [catch {Crypto::RSA::rsa-keygen}]
+        set ok [catch {Crypto::RSA::rsa-keygen 32}]
         if {$ok != 0} {
             incr failures
         }
     }
     set failures
 } -result 0
+
+# ============================================================
+# Big-integer utility tests
+# ============================================================
+
+test modpow-1 {modpow basic computation} -body {
+    Crypto::modpow 2 10 1000
+} -result 24
+
+test modpow-2 {modpow matches direct computation for small values} -body {
+    expr {[Crypto::modpow 7 13 100] == (7 ** 13) % 100}
+} -result 1
+
+test modpow-3 {modpow with large numbers: 2^512 mod (2^256+1) equals 1} -body {
+    # 2^512 = (2^256)^2.  Let m = 2^256+1, then 2^256 = m-1.
+    # (m-1)^2 = m^2 - 2m + 1 ≡ 1 (mod m).
+    set m [expr {(1 << 256) + 1}]
+    Crypto::modpow 2 512 $m
+} -result 1
+
+test modpow-4 {modpow with zero exponent} -body {
+    Crypto::modpow 12345 0 97
+} -result 1
+
+test randbigint-1 {randbigint produces numbers of correct bit length} -body {
+    expr {srand(42)}
+    set n [Crypto::randbigint 64]
+    # Must be in [2^63, 2^64 - 1] (top bit set, exactly 64 bits)
+    list [expr {$n >= (1 << 63)}] [expr {$n < (1 << 64)}]
+} -result {1 1}
+
+test randbigint-2 {randbigint is deterministic when seeded} -body {
+    expr {srand(99)}
+    set a [Crypto::randbigint 128]
+    expr {srand(99)}
+    set b [Crypto::randbigint 128]
+    expr {$a == $b}
+} -result 1
+
+test randbigint-3 {randbigint produces large numbers} -body {
+    expr {srand(42)}
+    set n [Crypto::randbigint 512]
+    # Must have top bit set: n >= 2^511
+    expr {$n >= (1 << 511)}
+} -result 1
+
+test randrange_big-1 {randrange_big returns values in range for large ranges} -body {
+    expr {srand(42)}
+    set all_ok 1
+    set lo [expr {1 << 63}]
+    set hi [expr {(1 << 64) - 1}]
+    for {set i 0} {$i < 20} {incr i} {
+        set v [Crypto::randrange_big $lo $hi]
+        if {$v < $lo || $v > $hi} {
+            set all_ok 0
+            break
+        }
+    }
+    set all_ok
+} -result 1
+
+# ============================================================
+# Large-key primality and RSA tests
+# ============================================================
+
+test isprime-large-primes {known large primes correctly identified} -body {
+    # Mersenne prime 2^89 - 1 (a well-known prime)
+    set mersenne89 [expr {(1 << 89) - 1}]
+    expr {srand(42)}
+    Crypto::RSA::isprime $mersenne89
+} -result {num is probably prime}
+
+test isprime-large-composites {large composites correctly rejected} -body {
+    # Product of two known primes
+    set composite [expr {30011 * 32003}]
+    Crypto::RSA::isprime $composite
+} -result {composite}
+
+test rsa-keygen-bitsize {keygen respects configurable bit size} -body {
+    expr {srand(42)}
+    set ::Crypto::RSA::pubkey {}
+    set ::Crypto::RSA::prvkey {}
+    Crypto::RSA::rsa-keygen 64
+    set pub [Crypto::RSA::getpubkey]
+    set n [lindex $pub 1]
+    # n should be at least 2^126 (product of two 64-bit primes, each >= 2^63)
+    expr {$n >= (1 << 126)}
+} -result 1
+
+test rsa-keygen-large-roundtrip {128-bit keys support encrypt/decrypt round-trip} -body {
+    expr {srand(42)}
+    set ::Crypto::RSA::pubkey {}
+    set ::Crypto::RSA::prvkey {}
+    Crypto::RSA::rsa-keygen 128
+    set pub [Crypto::RSA::getpubkey]
+    set prv [Crypto::RSA::getprvkey]
+    set e [lindex $pub 0]
+    set n [lindex $pub 1]
+    set d [lindex $prv 0]
+    # n must be at least 2^254 (product of two primes each >= 2^127)
+    set n_big [expr {$n >= (1 << 254)}]
+    # Round-trip all printable ASCII values
+    set all_ok 1
+    foreach m {32 65 90 97 122 48 57 33 126} {
+        set c [Crypto::modpow $m $e $n]
+        set m2 [Crypto::modpow $c $d $n]
+        if {$m2 != $m} {
+            set all_ok 0
+            break
+        }
+    }
+    list $n_big $all_ok
+} -result {1 1}
+
+test rsa-keygen-ed-inverse {e*d ≡ 1 mod L for generated keys} -body {
+    expr {srand(42)}
+    set ::Crypto::RSA::pubkey {}
+    set ::Crypto::RSA::prvkey {}
+    Crypto::RSA::rsa-keygen 32
+    set pub [Crypto::RSA::getpubkey]
+    set prv [Crypto::RSA::getprvkey]
+    set e [lindex $pub 0]
+    set d [lindex $prv 0]
+    set n [lindex $pub 1]
+    # We can't directly access L, but we can verify: (e*d) mod n works for
+    # round-trip, and e*d mod lcm(p-1,q-1) == 1 is implied by correct decrypt.
+    # Test a wider range of messages for confidence.
+    set all_ok 1
+    for {set m 2} {$m < 128} {incr m} {
+        set c [Crypto::modpow $m $e $n]
+        set m2 [Crypto::modpow $c $d $n]
+        if {$m2 != $m} {
+            set all_ok 0
+            break
+        }
+    }
+    set all_ok
+} -result 1
 
 cleanupTests

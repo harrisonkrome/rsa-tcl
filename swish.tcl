@@ -24,38 +24,34 @@ namespace eval Crypto {
             variable num
             set num $prime
         }
-        proc miller-rabin {max witnesscounter} {
+        proc miller-rabin {witnesscounter} {
             # An implementation of the Miller-Rabin primality test
-            #    max: the maximum number of base 2 factors to find
-            #    witnesscounter: the maximum number of witnesses to find
+            #    witnesscounter: the number of witness rounds to perform
+            #
+            # Properly factors n-1 as d * 2^r (d odd) and uses modular
+            # exponentiation so it works with arbitrary-precision primes.
 
             variable num
-            set basecounter 0
-            set d 0
+
+            set n_minus_1 [expr {$num - 1}]
+
+            # Factor n-1 as d * 2^r where d is odd
+            set d $n_minus_1
             set r 0
-
-            set n [expr {$num - 1}]
-
-            # find base 2 factors of (unknown prime - 1)
-            for {set idx 1} {$idx < $max} {incr idx} {
-                if {[expr {$n % (2 ** $idx) == 0}]} {
-                    set d [expr { $n / (2**$idx) }]
-                    set r $idx
-                    incr basecounter
-                }
+            while {$d % 2 == 0} {
+                set d [expr {$d / 2}]
+                incr r
             }
 
-            if {[expr {$basecounter == 0}]} {
-                # if no base 2 factors, check if its a perfect square
-                if {[isperfectsquare $n]} {
-                    return {composite}
-                }
+            if {$r == 0} {
+                # n-1 is odd means n is even; composite (n > 2 handled by caller)
+                return {composite}
             }
 
             for {set k 0} {$k < $witnesscounter} {incr k} {
-                set a [Crypto::randrange 2 [expr {$num - 2}]]
-                set x [expr { $a ** $d % $num } ]
-                if {[expr {$x == 1 || $x == $n}]} {
+                set a [Crypto::randrange_big 2 [expr {$num - 2}]]
+                set x [Crypto::modpow $a $d $num]
+                if {$x == 1 || $x == $n_minus_1} {
                     continue
                 }
 
@@ -63,8 +59,8 @@ namespace eval Crypto {
                 # this witness is inconclusive (continue to next witness).
                 set found 0
                 for {set index 0} {$index < [expr {$r - 1}]} {incr index} {
-                    set x [expr { $x ** 2 % $num }]
-                    if {[expr { $x == $n}]} {
+                    set x [expr {($x * $x) % $num}]
+                    if {$x == $n_minus_1} {
                         set found 1
                         break
                     }
@@ -97,11 +93,11 @@ namespace eval Crypto {
             variable num
             set num $value
 
-            # Try trial division up to 99 for efficiency. If not small factors are found, do a primality test
+            # Try trial division up to 99 for efficiency. If no small factors are found, do a primality test
             if {[trialdivision 99]} {
                 return {composite}
             } else {
-                return [miller-rabin 4 10]
+                return [miller-rabin 10]
             }
         }
         proc test-primes {} {
@@ -141,19 +137,22 @@ namespace eval Crypto {
 
             foreach element $plainnumeric {
                 # m^e mod n
-                lappend numericcipher [expr {(int($element) ** [lindex $pubkey 0]) % [lindex $pubkey 1]}]
+                lappend numericcipher [Crypto::modpow $element [lindex $pubkey 0] [lindex $pubkey 1]]
             }
             puts "numeric cipher data: $numericcipher"
 
             for {set index 0} {$index < $strlen} {incr index} {
-                lappend ciphertext [binary format c* [lindex $numericcipher $index]]
+                if {[catch {binary format c* [lindex $numericcipher $index]} formatted]} {
+                    set formatted "*"
+                }
+                lappend ciphertext $formatted
             }
             set joinedtext [join $ciphertext ""]
             puts "cipher text: $joinedtext"
 
             foreach element $numericcipher {
                 # c^d mod n
-                lappend numericplain [expr {(int($element) ** [lindex $prvkey 0]) % [lindex $prvkey 1]}]
+                lappend numericplain [Crypto::modpow $element [lindex $prvkey 0] [lindex $prvkey 1]]
             }
             puts "decrypted numeric data: $numericplain"
 
@@ -163,50 +162,44 @@ namespace eval Crypto {
             set joinedtext [join $outputmessage ""]
             puts "plain text: $joinedtext"
         }
-        proc rsa-keygen {} {
+        proc rsa-keygen {{bitsize 512}} {
             # computes RSA keys as per Burt Kaliski at RSA Labs
             # http://www.mathaware.org/mam/06/Kaliski.pdf
+            # bitsize: approximate bit length of each prime p and q
 
-            # tries to select large primes p and q
+            # selects large primes p and q of the given bit size
             # computes n as pq
-            # computes e to be coprime with p-1, q-1
-            # computes d to be the modular inverse of e mod n
+            # computes e to be coprime with L = lcm(p-1, q-1)
+            # computes d to be the modular inverse of e mod L
             # sets the pubkey variable to be e, n
             # sets the prvkey variable to be d, n
 
-            set prand [Crypto::randrange 100 300]
-            set qrand [Crypto::randrange 100 300]
-
-            # check if the number is prime, if composite try again
+            # Generate prime p: start with a random odd number, increment by 2 until prime
+            set prand [Crypto::randbigint $bitsize]
+            set prand [expr {$prand | 1}]
             while {[isprime $prand] eq {composite}} {
-                set prand [Crypto::randrange 100 300]
+                set prand [expr {$prand + 2}]
             }
 
-            while {[isprime $qrand] eq {composite}} {
-                set qrand [Crypto::randrange 100 300]
+            # Generate prime q (distinct from p)
+            set qrand [Crypto::randbigint $bitsize]
+            set qrand [expr {$qrand | 1}]
+            while {[isprime $qrand] eq {composite} || $qrand == $prand} {
+                set qrand [expr {$qrand + 2}]
             }
 
             set n [expr {$prand * $qrand}]
 
-            # select an odd public exponent between 3, n-1
-            # that is relatively prime to p-1 and q-1
-
-            set e [Crypto::randrange 3 [expr {$n - 1}]]
-
-            # pick random values for e until an e is found that is coprime to p-1 and q-1
-            set _retries 0
-            set _maxretries 1000
-            while {[Crypto::gcd $e [expr {$prand - 1}]] != 1 || [Crypto::gcd $e [expr {$qrand - 1}]] != 1} {
-                set e [Crypto::randrange 3 [expr {$n - 1}]]
-                incr _retries
-                if {$_retries >= $_maxretries} {
-                    return -code error "rsa-keygen: could not find e coprime to (p-1) and (q-1) after $_maxretries attempts"
-                }
-            }
-
             # compute L to be the least common multiple of p-1, q-1
             # de ≡ 1 ( mod L )
             set L [Crypto::lcm [expr {$prand - 1}] [expr {$qrand - 1}]]
+
+            # select public exponent e coprime with L
+            set e [Crypto::randrange_big 3 [expr {$n - 1}]]
+            while {[Crypto::gcd $e $L] != 1} {
+                set e [Crypto::randrange_big 3 [expr {$n - 1}]]
+            }
+
             puts "p: $prand q: $qrand n: $n e: $e L: $L"
 
             # compute d to be the modular inverse of e mod L
@@ -398,16 +391,56 @@ namespace eval Crypto {
         return [expr {int(rand()*($max - $min + 1)) + $min}]
     }
     proc modpow {base exp mod} {
-        # Modular exponentiation via repeated squaring: base^exp mod mod
+        # Binary modular exponentiation: base^exp mod mod
+        # Required for RSA with large keys where direct expr {a ** e % n}
+        # would create astronomically large intermediates.
         set result 1
         set base [expr {$base % $mod}]
         while {$exp > 0} {
-            if {$exp % 2 == 1} {
+            if {$exp & 1} {
                 set result [expr {($result * $base) % $mod}]
             }
-            set exp [expr {$exp / 2}]
+            set exp [expr {$exp >> 1}]
             set base [expr {($base * $base) % $mod}]
         }
         return $result
     }
+    proc randbigint {bits} {
+        # Generate a random integer with exactly 'bits' bits (top bit set).
+        # Uses multiple rand() calls (each ~30 bits of entropy) to build
+        # up an arbitrary-precision integer.
+        if {$bits <= 0} { return 0 }
+        set result 0
+        set remaining $bits
+        while {$remaining > 0} {
+            set chunk [expr {$remaining > 30 ? 30 : $remaining}]
+            set val [expr {int(rand() * (1 << $chunk))}]
+            set result [expr {($result << $chunk) | $val}]
+            set remaining [expr {$remaining - $chunk}]
+        }
+        # Set the top bit to ensure exactly 'bits' bits
+        set result [expr {$result | (1 << ($bits - 1))}]
+        # Clear any bits above 'bits'
+        set result [expr {$result & ((1 << $bits) - 1)}]
+        return $result
+    }
+    proc randrange_big {min max} {
+        # Random integer in [min, max] for arbitrary-sized ranges.
+        # Uses randbigint with extra bits to minimize modular bias.
+        set range [expr {$max - $min + 1}]
+        if {$range <= 0} { return $min }
+        # Calculate bits needed to represent range
+        set bits 0
+        set tmp $range
+        while {$tmp > 0} {
+            set tmp [expr {$tmp >> 1}]
+            incr bits
+        }
+        # Generate with 64 extra bits to make bias negligible
+        set raw [randbigint [expr {$bits + 64}]]
+        return [expr {($raw % $range) + $min}]
+    }
 }
+
+
+Crypto::RSA::rsa-encrypt-decrypt-test
